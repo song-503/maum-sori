@@ -94,7 +94,7 @@ test('모든 프리셋 + 피치/속도 조절이 오류 없이 렌더링된다',
   await page.goto(server.baseUrl);
   await page.fill('#msg', '안녕하세요. 프리셋 테스트입니다.');
   const presets = await page.$$eval('[data-preset]', (els) => els.map((e) => e.getAttribute('data-preset')));
-  assert.equal(presets.length, 9);
+  assert.equal(presets.length, 12);
   for (const p of presets) {
     await page.click('[data-preset="' + p + '"]');
     await page.click('#play');

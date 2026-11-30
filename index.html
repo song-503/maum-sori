@@ -89,7 +89,7 @@
   .btn-sm { font-size: var(--fs-s); padding: 0 12px; }
 
   /* 목소리 프리셋 */
-  .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }   /* 9종 = 3열 × 3줄 */
+  .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }   /* 12종 = 3열 × 4줄 */
   .preset {
     min-height: var(--tap); border: 0; border-radius: 10px; background: var(--elev);
     padding: 4px 2px; text-align: center; cursor: pointer; display: flex; flex-direction: column;
@@ -135,7 +135,8 @@
     :root { --fs-title: 22px; }
     .app { padding-top: calc(var(--sa-t) + 6px); }
     .lead { margin-bottom: 6px; }
-    .field { height: 72px; padding: 8px 12px; }
+    .field { height: 64px; padding: 8px 12px; }
+    .presets { gap: 4px; }
     .sec { margin-top: 6px; }
     .tunes { margin-top: 4px; }
   }
@@ -376,7 +377,17 @@
       fx: [{ t: 'highpass', f: 450 }, { t: 'lowpass', f: 2800 }, { t: 'dist', k: 6, wet: 0.5 }] },
     { id: 'cave', name: '동굴', desc: '울리는 메아리', semis: -2, speed: 0.95,
       fx: [{ t: 'echo', time: 0.32, fb: 0.4, wet: 0.35 }, { t: 'reverb', sec: 2.6, wet: 0.45 }] },
-    { id: 'reverse', name: '거꾸로', desc: '알아듣기 도전', semis: 0, speed: 1, reverse: true, fx: [] }
+    { id: 'reverse', name: '거꾸로', desc: '알아듣기 도전', semis: 0, speed: 1, reverse: true, fx: [] },
+    // 같은 문장을 낮은/원래/높은 음으로 살짝 어긋나게 3겹 → 세 명이 동시에 말하는 소리
+    { id: 'clone', name: '분신술', desc: '세 명이 동시에', semis: 0, speed: 1,
+      layers: [{ semis: -5, gain: 0.7, delay: 0 }, { semis: 0, gain: 0.8, delay: 0.018 }, { semis: 7, gain: 0.6, delay: 0.035 }],
+      fx: [{ t: 'reverb', sec: 0.8, wet: 0.15 }] },
+    // 역잔향: 뒤집기 → 리버브 → 다시 뒤집기. 말하기 직전에 소리가 빨려 들어온다
+    { id: 'ghost', name: '유령', desc: '빨려드는 메아리', semis: -3, speed: 0.9, reverse: true, postReverse: true,
+      fx: [{ t: 'lowpass', f: 3000 }, { t: 'reverb', sec: 2.2, wet: 0.6 }] },
+    // 좁은 대역 + 찌그러짐 + 치직/삑 효과음
+    { id: 'radio', name: '무전기', desc: '치직… 삑!', semis: 0, speed: 1.05, crush: { bits: 7, hold: 1 }, radio: true,
+      fx: [{ t: 'highpass', f: 500 }, { t: 'lowpass', f: 2600 }, { t: 'dist', k: 15, wet: 0.7 }] }
   ];
   function getPreset(id) {
     for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].id === id) return PRESETS[i];
@@ -695,6 +706,27 @@
   }
 
   // 원본 음성 + 프리셋 → 변조된 {sr, data}
+  // 무전기: 앞뒤 "치직" 잡음 + 끝에 "삑"(롤로저 비프)을 붙인다
+  function addRadioFx(d, sr) {
+    var pre = Math.round(sr * 0.14), post = Math.round(sr * 0.09), gap = Math.round(sr * 0.04), beep = Math.round(sr * 0.16);
+    var out = new Float32Array(pre + d.length + post + gap + beep);
+    var i, o = 0;
+    for (i = 0; i < pre; i++) out[o++] = (Math.random() * 2 - 1) * 0.35 * (1 - i / pre);   // 키를 누르는 치직
+    out.set(d, o); o += d.length;
+    for (i = 0; i < post; i++) out[o++] = (Math.random() * 2 - 1) * 0.3;                  // 키를 떼는 치직
+    o += gap;
+    for (i = 0; i < beep; i++) out[o++] = 0.5 * (Math.sin(2 * Math.PI * 1250 * i / sr) > 0 ? 1 : -1) * Math.min(1, (beep - i) / (sr * 0.01));
+    return out;
+  }
+
+  /*
+   * 원본 음성 + 프리셋 → 변조된 {sr, data}
+   * 처리 순서: [전처리] 뒤집기/비트크러시 → [레이어별] WSOLA 길이 보정 + playbackRate로 피치 변경
+   *            → [Web Audio] 레이어 합산 → 이펙트 체인 → [후처리] 정규화/뒤집기/무전기 효과음
+   * layers: 같은 문장을 피치를 달리해 여러 겹 동시에 재생(분신술). 없으면 1겹.
+   * postReverse: 렌더링 결과를 다시 뒤집는다. reverse와 같이 쓰면 목소리는 정상이고
+   *              리버브 꼬리만 앞으로 와서 "말하기 전에 소리가 빨려 들어오는" 유령 효과가 된다.
+   */
   function renderVoice(raw, preset, tune) {
     var key = preset.id + '|' + tune.pitch + '|' + tune.speed;
     var cacheKey = key + '|' + raw.data.length + '|' + raw.sr;
@@ -705,28 +737,43 @@
       var data = new Float32Array(raw.data);   // 캐시 원본 보호용 복사
       if (preset.reverse) reverseInPlace(data);
       if (preset.crush) bitcrush(data, preset.crush.bits, preset.crush.hold);
-      var semis = (preset.semis || 0) + tune.pitch;
-      var ratio = Math.pow(2, semis / 12);
       var speed = (preset.speed || 1) * tune.speed;
-      var stretch = ratio / speed;
-      if (Math.abs(stretch - 1) > 0.01) data = timeStretch(data, stretch, sr);
-
+      var layers = preset.layers || [{ semis: 0, gain: 1, delay: 0 }];
       var fx = preset.fx || [];
-      var outLen = Math.ceil(data.length / ratio + fxTail(fx) * sr) + 1;
+
+      // 레이어마다 피치가 달라도 최종 길이는 data.length / speed 로 같아진다
+      var maxDelay = 0, li;
+      for (li = 0; li < layers.length; li++) maxDelay = Math.max(maxDelay, layers[li].delay || 0);
+      var outLen = Math.ceil(data.length / speed + (maxDelay + fxTail(fx)) * sr) + 1;
       var octx;
       try { octx = new OAC(1, outLen, sr); } catch (e) { throw makeErr('RENDER_FAILED', String(e && e.message)); }
-      var buf = octx.createBuffer(1, data.length, sr);
-      buf.getChannelData(0).set(data);
-      var src = octx.createBufferSource();
-      src.buffer = buf;
-      src.playbackRate.value = ratio;
-      var node = src;
+
+      var mix = octx.createGain();
+      for (li = 0; li < layers.length; li++) {
+        var L = layers[li];
+        var ratio = Math.pow(2, ((preset.semis || 0) + (L.semis || 0) + tune.pitch) / 12);
+        var stretch = ratio / speed;
+        var ld = Math.abs(stretch - 1) > 0.01 ? timeStretch(data, stretch, sr) : data;
+        var buf = octx.createBuffer(1, ld.length, sr);
+        buf.getChannelData(0).set(ld);
+        var src = octx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = ratio;
+        var g = octx.createGain();
+        g.gain.value = L.gain === undefined ? 1 : L.gain;
+        src.connect(g);
+        g.connect(mix);
+        src.start(L.delay || 0);
+      }
+      var node = mix;
       for (var i = 0; i < fx.length; i++) node = addFx(octx, node, fx[i]);
       node.connect(octx.destination);
-      src.start(0);
+
       return renderOffline(octx).then(function (rb) {
         var out = new Float32Array(rb.getChannelData(0));
-        normalize(out, 0.89);   // 디스토션 등으로 바뀐 음량을 맞춤
+        normalize(out, 0.89);   // 디스토션/레이어 합산으로 바뀐 음량을 맞춤
+        if (preset.postReverse) reverseInPlace(out);
+        if (preset.radio) out = addRadioFx(out, rb.sampleRate);
         var res = { sr: rb.sampleRate, data: out };
         cachePut(audio.rendered, audio.renderedKeys, cacheKey, { raw: raw, out: res }, CONFIG.RENDER_CACHE);
         return res;
@@ -809,7 +856,7 @@
     var preset = getPreset(S.presetId);
     var semis = (preset.semis || 0) + S.tune.pitch;
     try {
-      var u = new window.SpeechSynthesisUtterance(preset.reverse ? p.text.split('').reverse().join('') : p.text);
+      var u = new window.SpeechSynthesisUtterance((preset.reverse && !preset.postReverse) ? p.text.split('').reverse().join('') : p.text);
       u.lang = 'ko-KR';
       u.pitch = clamp(1 + semis / 12, 0.1, 2);
       u.rate = clamp((preset.speed || 1) * S.tune.speed, 0.5, 2);
