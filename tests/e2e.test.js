@@ -1,5 +1,5 @@
 // Playwright E2E: 실제 index.html + 실제 Code.gs(vm 목)로 주요 흐름 검증
-// 흐름: 작성(임시저장 복원) → 제출 → 새로고침 복원 → 오프라인 제출/복구 → 진행자 목록/재생/읽음/삭제 → GAS 모드
+// 흐름: 글 입력 → 새로고침 복원 → 목소리 선택 → 재생 → 정지, 모든 프리셋, TTS 실패 폴백, 레이아웃, GAS 모드
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,16 +21,6 @@ async function newPage(opts = {}) {
   page.on('pageerror', (e) => pageErrors.push(e.message));
   return { ctx, page };
 }
-// 서버(vm 목) 상태가 조건을 만족할 때까지 대기
-async function until(fn, ms = 10000, label = 'condition') {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error('timeout: ' + label);
-}
-const rowsWith = (text) => server.gas.rows().filter((r) => r[1] === text);
 
 test.before(async () => {
   fs.mkdirSync(SHOTS, { recursive: true });
@@ -42,213 +32,146 @@ test.after(async () => {
   await server.close();
 });
 
-test('참가자: 작성 중인 글은 새로고침해도 복원된다', async () => {
+test('입력한 글과 목소리 설정은 새로고침해도 복원된다', async () => {
   const { ctx, page } = await newPage();
   await page.goto(server.baseUrl);
+  assert.equal(await page.isDisabled('#play'), true);          // 빈 글이면 재생 불가
   await page.fill('#msg', '임시 저장 테스트\n두 번째 줄');
+  await page.click('[data-preset="helium"]');
+  await page.fill('#pitch', '2');
+  await page.waitForTimeout(800);                               // 0.6초 디바운스 저장
   await page.reload();
   assert.equal(await page.inputValue('#msg'), '임시 저장 테스트\n두 번째 줄');
   assert.equal(await page.textContent('#counter'), '16 / 300');
-  await ctx.close();
-});
-
-test('참가자: 제출 → 서버 저장 → 새로고침 후에도 "도착" 기록 유지', async () => {
-  const { ctx, page } = await newPage();
-  await page.goto(server.baseUrl);
-  await page.fill('#msg', '첫 번째 사연이에요. 다들 고마워요!');
-  await page.click('#send');
-  await page.waitForSelector('#sent-list li[data-status="sent"]');
-  assert.equal(rowsWith('첫 번째 사연이에요. 다들 고마워요!').length, 1);
-  assert.equal(await page.inputValue('#msg'), '');
-  await page.reload();
-  await page.waitForSelector('#sent-list li[data-status="sent"]');
-  assert.equal(await page.inputValue('#msg'), '');
-  await page.screenshot({ path: path.join(SHOTS, 'guest.png') });
-  await ctx.close();
-});
-
-test('참가자: 오프라인 제출은 큐에 백업 → 앱을 다시 열면 자동 전송(중복 없음)', async () => {
-  const { ctx, page } = await newPage();
-  await ctx.route(server.apiOrigin + '/**', (r) => r.abort());
-  await page.goto(server.baseUrl);
-  await page.fill('#msg', '오프라인에서 보낸 사연');
-  await page.click('#send');
-  // 디바운스 0.6s → 실패 → 1.5s 후 재시도 → 실패 → "전송 대기"
-  await page.waitForFunction(() => /전송 대기/.test(document.getElementById('sync').textContent), null, { timeout: 8000 });
-  const backup = await page.evaluate(() => JSON.parse(localStorage.getItem('msb.v1.ops.guest')));
-  assert.equal(backup.dirty, true);
-  assert.equal(backup.ops.length, 1);
-  assert.equal(rowsWith('오프라인에서 보낸 사연').length, 0);
-  await page.close();
-
-  await ctx.unroute(server.apiOrigin + '/**');
-  const page2 = await ctx.newPage();
-  page2.on('pageerror', (e) => pageErrors.push(e.message));
-  await page2.goto(server.baseUrl);
-  await page2.waitForSelector('#sent-list li[data-status="sent"]');
-  await until(() => rowsWith('오프라인에서 보낸 사연').length === 1, 5000, 'offline row');
-  const after = await page2.evaluate(() => JSON.parse(localStorage.getItem('msb.v1.ops.guest')));
-  assert.equal(after.dirty, false);
-  await ctx.close();
-});
-
-test('참가자: 수식 시작 글은 클라이언트에서 차단, XSS 문자열은 그대로 제출', async () => {
-  const { ctx, page } = await newPage();
-  await page.goto(server.baseUrl);
-  const before = server.gas.rows().length;
-  await page.fill('#msg', '=HYPERLINK("http://evil","x")');
-  await page.click('#send');
-  assert.match(await page.textContent('#form-error'), /=, \+, -, @/);
+  assert.equal(await page.getAttribute('[data-preset="helium"]', 'aria-pressed'), 'true');
+  assert.equal(await page.textContent('#pitch + output'), '+2');
+  // 지우기 → 저장본도 삭제
+  await page.click('#clear');
   await page.waitForTimeout(800);
-  assert.equal(server.gas.rows().length, before);
-
-  await page.fill('#msg', '<img src=x onerror="window.__xss=1">진짜 사연');
-  await page.click('#send');
-  await page.waitForSelector('#sent-list li[data-status="sent"]');
-  assert.equal(rowsWith('<img src=x onerror="window.__xss=1">진짜 사연').length, 1);
+  await page.reload();
+  assert.equal(await page.inputValue('#msg'), '');
   await ctx.close();
 });
 
-test('진행자: 잘못된 키는 진입 불가', async () => {
+test('재생: 받아오기 → 변조 → 재생 → 끝나면 대기 상태, 같은 글 재생은 캐시 사용', async () => {
   const { ctx, page } = await newPage();
-  await page.goto(server.baseUrl + '#host=' + 'x'.repeat(24));
-  await page.waitForSelector('#auth:not([hidden])');
-  assert.match(await page.textContent('#auth-msg'), /키가 맞지 않아요/);
-  assert.equal(await page.evaluate(() => localStorage.getItem('msb.v1.hostKey')), null);
+  await page.goto(server.baseUrl);
+  await page.fill('#msg', '저는 사실 수업 시간에 몰래 간식을 먹었어요.');
+  await page.click('[data-preset="robot"]');
+  const before = server.gas.env.fetchLog.length;
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
+  assert.equal(await page.textContent('#play'), '■ 정지');
+  assert.match(await page.textContent('#status'), /재생 중 · 로봇/);
+  await page.screenshot({ path: path.join(SHOTS, 'playing.png') });
+  await page.waitForSelector('#dock[data-status="idle"]', { timeout: 20000 });
+  assert.equal(await page.textContent('#play'), '▶ 재생');
+  assert.equal(server.gas.env.fetchLog.length, before + 1);
+
+  // 다른 목소리로 다시 재생 → 원본 음성은 브라우저 캐시를 써서 서버 요청 없음
+  const posts = server.stats.posts;
+  await page.click('[data-preset="monster"]');
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
+  assert.equal(server.stats.posts, posts);
+  await page.click('#play');                                    // 정지
+  await page.waitForSelector('#dock[data-status="idle"]');
   await ctx.close();
 });
 
-let host;   // 이후 테스트들이 공유하는 진행자 페이지
-test('진행자: 목록 표시 + XSS 무력화 + 변조 재생 → 자동 읽음 처리', async () => {
-  host = await newPage();
-  const { page } = host;
-  await page.goto(server.baseUrl + '#host=' + server.gas.hostKey);
-  await page.waitForSelector('#msg-list li[data-id]');
-  const n = await page.locator('#msg-list li[data-id]').count();
-  assert.equal(n, server.gas.rows().length);
-
-  // XSS 문자열이 글자로만 보이고 실행되지 않음
-  const xssItem = page.locator('#msg-list li', { hasText: '<img src=x' });
-  assert.equal(await xssItem.count(), 1);
-  assert.equal(await page.locator('#msg-list img').count(), 0);
-  assert.equal(await page.evaluate(() => window.__xss), undefined);
-
-  // 로봇 목소리로 첫 사연 재생
-  await page.click('[data-preset="robot"]');
-  assert.equal(await page.getAttribute('[data-preset="robot"]', 'aria-pressed'), 'true');
-  const first = page.locator('#msg-list li[data-id]').first();
-  const id = await first.getAttribute('data-id');
-  await first.locator('[data-act="play"]').click();
-  await page.waitForSelector('#player[data-status="playing"]', { timeout: 15000 });
-  await page.screenshot({ path: path.join(SHOTS, 'host-playing.png') });
-  // 재생이 끝나면 자동 읽음 → 디바운스 후 서버 반영
-  await until(() => server.gas.rows().some((r) => r[0] === id && r[2] === 'read'), 20000, 'auto read');
-  await page.waitForSelector('#player', { state: 'hidden' });
-});
-
-test('진행자: 모든 프리셋이 오류 없이 렌더링된다', async () => {
-  const { page } = host;
+test('모든 프리셋 + 피치/속도 조절이 오류 없이 렌더링된다', async () => {
+  const { ctx, page } = await newPage();
+  await page.goto(server.baseUrl);
+  await page.fill('#msg', '안녕하세요. 프리셋 테스트입니다.');
   const presets = await page.$$eval('[data-preset]', (els) => els.map((e) => e.getAttribute('data-preset')));
-  assert.ok(presets.length >= 10);
+  assert.equal(presets.length, 11);
   for (const p of presets) {
     await page.click('[data-preset="' + p + '"]');
-    await page.click('#preview');
-    await page.waitForSelector('#player[data-status="playing"]', { timeout: 15000 });
-    await page.click('#stop');
-    await page.waitForSelector('#player', { state: 'hidden' });
+    await page.click('#play');
+    await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
+    await page.click('#play');
+    await page.waitForSelector('#dock[data-status="idle"]');
   }
-  // 피치/속도 미세조정 반영
-  await page.fill('#pitch', '3');
-  await page.fill('#speed', '1.2');
-  assert.equal(await page.textContent('#pitch + output'), '+3');
-  assert.equal(await page.textContent('#speed + output'), '1.20x');
-  await page.click('#preview');
-  await page.waitForSelector('#player[data-status="playing"]', { timeout: 15000 });
-  await page.click('#stop');
+  await page.fill('#pitch', '-4');
+  await page.fill('#speed', '1.3');
+  assert.equal(await page.textContent('#speed + output'), '1.30x');
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
   assert.deepEqual(pageErrors, []);
+  await ctx.close();
 });
 
-test('진행자: 오프라인 읽음 처리 → 즉시 반영(낙관적) → 새로고침해도 유지 → 온라인 복귀 시 저장', async () => {
-  const { ctx, page } = host;
-  await page.click('[data-filter="all"]');
-  const target = server.gas.rows().find((r) => r[2] === 'new');
-  const id = target[0];
-  await ctx.route(server.apiOrigin + '/**', (r) => r.abort());
-  try {
-    await page.click('#msg-list li[data-id="' + id + '"] [data-act="toggle"]');
-    assert.equal(await page.getAttribute('#msg-list li[data-id="' + id + '"]', 'data-status'), 'read');
-    await page.reload();   // 오프라인 재시작: 캐시된 목록 + 복구된 대기 작업이 겹쳐 보여야 함
-    await page.waitForSelector('#msg-list li[data-id="' + id + '"][data-status="read"]');
-    assert.equal(server.gas.rows().find((r) => r[0] === id)[2], 'new');   // 아직 서버엔 안 감
-  } finally {
-    await ctx.unroute(server.apiOrigin + '/**');
-  }
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await until(() => server.gas.rows().find((r) => r[0] === id)[2] === 'read', 10000, 'flush after online');
+test('XSS 문자열도 글자로만 취급된다', async () => {
+  const { ctx, page } = await newPage();
+  await page.goto(server.baseUrl);
+  await page.fill('#msg', '<img src=x onerror="window.__xss=1">');
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
+  assert.equal(await page.locator('img').count(), 0);
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
+  assert.match(await page.textContent('#status'), /재생 중/);
+  await ctx.close();
 });
 
-test('진행자: 화면 복귀(visibilitychange) 시 새 사연 즉시 반영', async () => {
-  const { page } = host;
-  const guest = await newPage();
-  await guest.page.goto(server.baseUrl);
-  await guest.page.fill('#msg', '방금 도착한 사연');
-  await guest.page.click('#send');
-  await until(() => rowsWith('방금 도착한 사연').length === 1, 8000, 'new row');
-  await guest.ctx.close();
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.waitForSelector('#msg-list li:has-text("방금 도착한 사연")', { timeout: 5000 });
-});
-
-test('진행자: 삭제(확인 대화상자) → 목록/서버에서 제거', async () => {
-  const { page } = host;
-  const before = server.gas.rows().length;
-  const li = page.locator('#msg-list li', { hasText: '방금 도착한 사연' });
-  page.once('dialog', (d) => d.accept());
-  await li.locator('[data-act="remove"]').click();
-  await page.waitForSelector('#msg-list li:has-text("방금 도착한 사연")', { state: 'detached' });
-  await until(() => server.gas.rows().length === before - 1, 8000, 'removed');
-});
-
-test('진행자: TTS 서버 실패 → 오류 표시 + 기기 음성 폴백 버튼', async () => {
-  const { page } = host;
+test('TTS 서버 실패 → 오류 문구 + 기기 음성 폴백 버튼, 네트워크 끊김도 처리', async () => {
+  const { ctx, page } = await newPage();
+  await page.goto(server.baseUrl);
   server.gas.env.ttsMode = 'fail';
-  await page.fill('#free', '캐시에 없는 새 문장으로 실패 유도');
-  await page.click('#free-play');
-  await page.waitForSelector('#player[data-status="error"]');
-  assert.match(await page.textContent('#player'), /음성 서버가 응답하지 않아요/);
+  await page.fill('#msg', '캐시에 없는 새 문장으로 실패 유도');
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="error"]');
+  assert.match(await page.textContent('#status'), /구글 TTS/);
   assert.equal(await page.isVisible('#fallback'), true);
+  assert.equal(await page.isVisible('#kakao'), false);          // 카톡이 아니면 숨김
   server.gas.env.ttsMode = 'ok';
-  await page.screenshot({ path: path.join(SHOTS, 'host-error.png') });
-  await page.click('#player .btn-ghost');
-  await host.ctx.close();
+  await page.screenshot({ path: path.join(SHOTS, 'error.png') });
+
+  await ctx.route(server.apiOrigin + '/**', (r) => r.abort());
+  await page.fill('#msg', '오프라인 문장');
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="error"]');
+  assert.match(await page.textContent('#status'), /네트워크/);
+  await ctx.unroute(server.apiOrigin + '/**');
+  await page.click('#play');                                    // 복구 후 재시도
+  await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
+  await ctx.close();
 });
 
-test('레이아웃: 폰 폭에서 가로 스크롤 없음, 입력 16px 이상, 버튼 44px 이상', async () => {
-  for (const url of [server.baseUrl, server.baseUrl + '#host=' + server.gas.hostKey]) {
-    const { ctx, page } = await newPage({ viewport: { width: 320, height: 640 } });
-    await page.goto(url);
-    await page.waitForTimeout(1200);
-    const r = await page.evaluate(() => {
-      const fs = [...document.querySelectorAll('textarea, input[type=text]')].map((e) => parseFloat(getComputedStyle(e).fontSize));
-      const small = [...document.querySelectorAll('button')]
-        .filter((b) => b.offsetParent !== null)
-        .map((b) => ({ t: b.textContent, h: b.getBoundingClientRect().height }))
-        .filter((b) => b.h < 44);
-      return { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, fs, small };
-    });
-    assert.ok(r.sw <= r.cw, 'horizontal overflow ' + r.sw + '>' + r.cw);
-    assert.ok(r.fs.every((f) => f >= 16), 'font ' + r.fs);
-    assert.deepEqual(r.small, []);
-    if (url.includes('host')) await page.screenshot({ path: path.join(SHOTS, 'host-320.png'), fullPage: true });
-    await ctx.close();
-  }
+test('카카오톡 인앱 브라우저에서 실패하면 "다른 브라우저로 열기" 표시', async () => {
+  const { ctx, page } = await newPage({ userAgent: iphone.userAgent + ' KAKAOTALK 10.4.5' });
+  await page.goto(server.baseUrl);
+  server.gas.env.ttsMode = 'fail';
+  await page.fill('#msg', '카톡 실패 테스트');
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="error"]');
+  assert.equal(await page.isVisible('#kakao'), true);
+  server.gas.env.ttsMode = 'ok';
+  await ctx.close();
 });
 
-// GAS(HtmlService) 모드: google.script.run 을 흉내 내서 실제 Code.gs의 api()로 연결
-async function gasPage(params) {
+test('레이아웃: 320px 폭에서 가로 스크롤 없음, 입력 16px 이상, 버튼 44px 이상', async () => {
+  const { ctx, page } = await newPage({ viewport: { width: 320, height: 640 } });
+  await page.goto(server.baseUrl);
+  await page.fill('#msg', '버튼이 다 보이도록 입력');
+  const r = await page.evaluate(() => {
+    const fs = [...document.querySelectorAll('textarea')].map((e) => parseFloat(getComputedStyle(e).fontSize));
+    const small = [...document.querySelectorAll('button')]
+      .filter((b) => b.offsetParent !== null)
+      .map((b) => ({ t: b.textContent, h: b.getBoundingClientRect().height }))
+      .filter((b) => b.h < 44);
+    return { sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, fs, small };
+  });
+  assert.ok(r.sw <= r.cw, 'horizontal overflow ' + r.sw + '>' + r.cw);
+  assert.ok(r.fs.every((f) => f >= 16));
+  assert.deepEqual(r.small, []);
+  await page.screenshot({ path: path.join(SHOTS, 'home-320.png'), fullPage: true });
+  await ctx.close();
+});
+
+test('GAS 모드(/exec 직접 열기): google.script.run 경로로 재생, fetch 미사용', async () => {
   const { ctx, page } = await newPage();
   await ctx.exposeBinding('__gasApi', (src, fn, arg) => JSON.stringify(server.gas.ctx.api(fn, arg)));
-  await ctx.addInitScript((p) => {
+  await ctx.addInitScript(() => {
     function runner() {
       let ok = null, bad = null;
       const o = {
@@ -258,26 +181,14 @@ async function gasPage(params) {
       };
       return o;
     }
-    window.google = { script: { get run() { return runner(); }, url: { getLocation(cb) { setTimeout(() => cb({ hash: '', parameter: p }), 0); } } } };
-  }, params);
-  return { ctx, page };
-}
-
-test('GAS 모드: google.script.run 경로로 제출/진행자 조회 동작, fetch 미사용', async () => {
+    window.google = { script: { get run() { return runner(); } } };
+  });
   const posts = server.stats.posts;
-  const g = await gasPage({});
-  await g.page.goto(server.baseUrl + 'gas');
-  await g.page.fill('#msg', 'GAS 화면에서 보낸 사연');
-  await g.page.click('#send');
-  await g.page.waitForSelector('#sent-list li[data-status="sent"]');
-  assert.equal(rowsWith('GAS 화면에서 보낸 사연').length, 1);
-  await g.ctx.close();
-
-  const h = await gasPage({ host: server.gas.hostKey });
-  await h.page.goto(server.baseUrl + 'gas');
-  await h.page.click('[data-filter="all"]');
-  await h.page.waitForSelector('#msg-list li:has-text("GAS 화면에서 보낸 사연")');
-  await h.ctx.close();
-  assert.equal(server.stats.posts, posts);    // fetch(/exec)는 한 번도 안 씀
+  await page.goto(server.baseUrl + 'gas');
+  await page.fill('#msg', 'GAS 화면에서 재생');
+  await page.click('#play');
+  await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
+  assert.equal(server.stats.posts, posts);
   assert.deepEqual(pageErrors, []);
+  await ctx.close();
 });

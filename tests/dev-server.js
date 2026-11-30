@@ -88,8 +88,7 @@ module.exports = { start };
 
 if (require.main === module) {
   start().then((s) => {
-    console.log('참가자 화면:', s.baseUrl);
-    console.log('진행자 화면:', s.baseUrl + '#host=' + s.gas.hostKey);
-    console.log('GAS 모드  :', s.baseUrl + 'gas');
+    console.log('앱 화면 :', s.baseUrl);
+    console.log('GAS 모드:', s.baseUrl + 'gas');
   });
 }

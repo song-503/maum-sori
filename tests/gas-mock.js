@@ -1,6 +1,5 @@
 // 실제 apps-script/Code.gs 를 Node vm 에서 그대로 실행하기 위한 GAS 목 환경.
-// SpreadsheetApp 목은 실제 시트처럼 "일반" 서식 셀에 쓴 문자열을 숫자/날짜/수식으로 자동 변환한다.
-// → '@' 서식 고정과 Date 객체 읽기 처리가 제대로 되는지 검증할 수 있다.
+// (SpreadsheetApp 목은 현재 서버가 시트를 쓰지 않지만, 실수로 시트 코드가 다시 들어오면 잡히도록 남겨 둠)
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -116,7 +115,7 @@ class MockSpreadsheet {
 }
 
 // ---------- 환경 생성 ----------
-function createGas(opts = {}) {
+function createGas() {
   const env = {
     sheetId: 'test-sheet-id',
     ss: new MockSpreadsheet(),
@@ -203,17 +202,9 @@ function createGas(opts = {}) {
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(CODE_PATH, 'utf8'), sandbox, { filename: 'Code.gs' });
 
-  // 설정값 주입(Code.gs의 전역 var를 덮어씀)
-  const cfg = Object.assign({ SPREADSHEET_ID: env.sheetId, HOST_KEY: 'host-key-0123456789abcdef', APP_URL: 'https://example.github.io/maum-sori/' }, opts);
-  vm.runInContext(
-    'SPREADSHEET_ID=' + JSON.stringify(cfg.SPREADSHEET_ID) + ';HOST_KEY=' + JSON.stringify(cfg.HOST_KEY) + ';APP_URL=' + JSON.stringify(cfg.APP_URL) + ';',
-    sandbox
-  );
-
   return {
     env,
     ctx: sandbox,
-    hostKey: cfg.HOST_KEY,
     run: (code) => vm.runInContext(code, sandbox),
     // doPost를 HTTP처럼 호출: 본문 문자열 그대로 전달
     postRaw(body) {
@@ -222,13 +213,7 @@ function createGas(opts = {}) {
     },
     post(fn, arg) { return JSON.parse(this.postRaw(JSON.stringify({ fn, arg })).text); },
     // google.script.run 경로
-    call(fn, arg) { return JSON.parse(JSON.stringify(sandbox.api(fn, arg))); },
-    sheet() { return env.ss.getSheetByName('messages'); },
-    rows() {
-      const sh = env.ss.getSheetByName('messages');
-      if (!sh) return [];
-      return sh.cells.slice(1).filter((r) => r && r[0]);
-    }
+    call(fn, arg) { return JSON.parse(JSON.stringify(sandbox.api(fn, arg))); }
   };
 }
 
