@@ -32,6 +32,16 @@ test.after(async () => {
   await server.close();
 });
 
+test('삭제된 프리셋이 저장돼 있으면 기본 목소리로 대체', async () => {
+  const { ctx, page } = await newPage();
+  await page.goto(server.baseUrl);
+  await page.evaluate(() => localStorage.setItem('msb.v2.prefs', JSON.stringify({ presetId: 'drunk', tune: { pitch: 0, speed: 1 } })));
+  await page.reload();
+  assert.equal(await page.getAttribute('[data-preset="anon"]', 'aria-pressed'), 'true');
+  assert.equal(await page.locator('[data-preset="drunk"], [data-preset="rapper"]').count(), 0);
+  await ctx.close();
+});
+
 test('입력한 글과 목소리 설정은 새로고침해도 복원된다', async () => {
   const { ctx, page } = await newPage();
   await page.goto(server.baseUrl);
@@ -84,7 +94,7 @@ test('모든 프리셋 + 피치/속도 조절이 오류 없이 렌더링된다',
   await page.goto(server.baseUrl);
   await page.fill('#msg', '안녕하세요. 프리셋 테스트입니다.');
   const presets = await page.$$eval('[data-preset]', (els) => els.map((e) => e.getAttribute('data-preset')));
-  assert.equal(presets.length, 11);
+  assert.equal(presets.length, 9);
   for (const p of presets) {
     await page.click('[data-preset="' + p + '"]');
     await page.click('#play');
