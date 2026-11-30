@@ -1,0 +1,18 @@
+{
+  "name": "maum-sori",
+  "version": "1.0.0",
+  "description": "마음의 소리함 — 익명 사연을 변조 음성으로 읽어 주는 PWA",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "build": "node tools/build-gas.js",
+    "icons": "node tools/make-icons.js",
+    "dev": "node tests/dev-server.js",
+    "test": "node tools/build-gas.js && node --test --test-concurrency=1 tests/*.test.js"
+  },
+  "devDependencies": {
+    "acorn": "^8.19.0"
+  },
+  "private": true
+}
