@@ -36,3 +36,15 @@ test('WSOLA: 10초 음성 처리 시간이 충분히 짧다', () => {
   timeStretch(x, 1.6, sr);
   assert.ok(Date.now() - t < 1500, (Date.now() - t) + 'ms');
 });
+
+test('렉 걸림(stutter): 일부 조각이 반복돼 길어지고, 같은 입력은 매번 같은 결과', () => {
+  const src = /function stutter\(d, sr, opt\) \{[\s\S]*?\n  \}\n/.exec(html)[0];
+  const stutter = new Function(src + '; return stutter;')();
+  const sr = 24000;
+  const x = new Float32Array(sr * 3).map((_, i) => Math.sin(2 * Math.PI * 200 * i / sr));
+  const opt = { grain: 0.09, prob: 0.3, maxRep: 3 };
+  const a = stutter(x, sr, opt), b = stutter(x, sr, opt);
+  assert.ok(a.length > x.length * 1.2 && a.length < x.length * 2, String(a.length / x.length));
+  assert.deepEqual(Array.from(a.subarray(0, 5000)), Array.from(b.subarray(0, 5000)));
+  assert.ok(a.every((v) => Number.isFinite(v) && Math.abs(v) <= 1));
+});

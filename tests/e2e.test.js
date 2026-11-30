@@ -38,7 +38,9 @@ test('삭제된 프리셋이 저장돼 있으면 기본 목소리로 대체', as
   await page.evaluate(() => localStorage.setItem('msb.v2.prefs', JSON.stringify({ presetId: 'drunk', tune: { pitch: 0, speed: 1 } })));
   await page.reload();
   assert.equal(await page.getAttribute('[data-preset="anon"]', 'aria-pressed'), 'true');
-  assert.equal(await page.locator('[data-preset="drunk"], [data-preset="rapper"]').count(), 0);
+  for (const gone of ['drunk', 'rapper', 'clone', 'ghost', 'radio']) {
+    assert.equal(await page.locator('[data-preset="' + gone + '"]').count(), 0, gone);
+  }
   await ctx.close();
 });
 

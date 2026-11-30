@@ -378,16 +378,15 @@
     { id: 'cave', name: '동굴', desc: '울리는 메아리', semis: -2, speed: 0.95,
       fx: [{ t: 'echo', time: 0.32, fb: 0.4, wet: 0.35 }, { t: 'reverb', sec: 2.6, wet: 0.45 }] },
     { id: 'reverse', name: '거꾸로', desc: '알아듣기 도전', semis: 0, speed: 1, reverse: true, fx: [] },
-    // 같은 문장을 낮은/원래/높은 음으로 살짝 어긋나게 3겹 → 세 명이 동시에 말하는 소리
-    { id: 'clone', name: '분신술', desc: '세 명이 동시에', semis: 0, speed: 1,
-      layers: [{ semis: -5, gain: 0.7, delay: 0 }, { semis: 0, gain: 0.8, delay: 0.018 }, { semis: 7, gain: 0.6, delay: 0.035 }],
-      fx: [{ t: 'reverb', sec: 0.8, wet: 0.15 }] },
-    // 역잔향: 뒤집기 → 리버브 → 다시 뒤집기. 말하기 직전에 소리가 빨려 들어온다
-    { id: 'ghost', name: '유령', desc: '빨려드는 메아리', semis: -3, speed: 0.9, reverse: true, postReverse: true,
-      fx: [{ t: 'lowpass', f: 3000 }, { t: 'reverb', sec: 2.2, wet: 0.6 }] },
-    // 좁은 대역 + 찌그러짐 + 치직/삑 효과음
-    { id: 'radio', name: '무전기', desc: '치직… 삑!', semis: 0, speed: 1.05, crush: { bits: 7, hold: 1 }, radio: true,
-      fx: [{ t: 'highpass', f: 500 }, { t: 'lowpass', f: 2600 }, { t: 'dist', k: 15, wet: 0.7 }] }
+    // 아주 높고 가늘게 + 날갯짓처럼 빠르게 떨림 + 윙윙거리는 금속성 → 귓가의 모기
+    { id: 'mosquito', name: '모기', desc: '귓가에서 윙윙', semis: 11, speed: 1.05,
+      fx: [{ t: 'highpass', f: 1200 }, { t: 'tremolo', rate: 32, depth: 0.45 }, { t: 'ring', f: 230, wet: 0.35 }] },
+    // 말이 버퍼링 걸린 것처럼 군데군데 같은 조각을 반복 → 렉 걸린 통화
+    { id: 'glitch', name: '렉 걸림', desc: '끊기고 반복됨', semis: 0, speed: 1,
+      stutter: { grain: 0.09, prob: 0.3, maxRep: 3 }, fx: [{ t: 'highpass', f: 200 }] },
+    // 음량과 음정이 같이 빠르게 떨려서 "메에에"처럼 들림
+    { id: 'goat', name: '염소', desc: '메에에 떨림', semis: 5, speed: 0.9,
+      fx: [{ t: 'tremolo', rate: 8, depth: 0.5 }, { t: 'vibrato', rate: 8, depth: 0.0022 }] }
   ];
   function getPreset(id) {
     for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].id === id) return PRESETS[i];
@@ -670,6 +669,15 @@
         input.connect(dl);
         return dl;
       }
+      case 'tremolo': {
+        // 음량을 LFO로 흔든다: gain = (1 - depth) + depth * sin
+        var tg = ctx.createGain(); tg.gain.value = 1 - fx.depth;
+        var tl = ctx.createOscillator(); tl.frequency.value = fx.rate;
+        var td = ctx.createGain(); td.gain.value = fx.depth;
+        tl.connect(td); td.connect(tg.gain); tl.start(0);
+        input.connect(tg);
+        return tg;
+      }
       case 'echo': {
         var de = ctx.createDelay(2); de.delayTime.value = fx.time;
         var fb = ctx.createGain(); fb.gain.value = fx.fb;
@@ -706,26 +714,36 @@
   }
 
   // 원본 음성 + 프리셋 → 변조된 {sr, data}
-  // 무전기: 앞뒤 "치직" 잡음 + 끝에 "삑"(롤로저 비프)을 붙인다
-  function addRadioFx(d, sr) {
-    var pre = Math.round(sr * 0.14), post = Math.round(sr * 0.09), gap = Math.round(sr * 0.04), beep = Math.round(sr * 0.16);
-    var out = new Float32Array(pre + d.length + post + gap + beep);
-    var i, o = 0;
-    for (i = 0; i < pre; i++) out[o++] = (Math.random() * 2 - 1) * 0.35 * (1 - i / pre);   // 키를 누르는 치직
-    out.set(d, o); o += d.length;
-    for (i = 0; i < post; i++) out[o++] = (Math.random() * 2 - 1) * 0.3;                  // 키를 떼는 치직
-    o += gap;
-    for (i = 0; i < beep; i++) out[o++] = 0.5 * (Math.sin(2 * Math.PI * 1250 * i / sr) > 0 ? 1 : -1) * Math.min(1, (beep - i) / (sr * 0.01));
+  // 렉 걸림: 결과를 짧은 조각으로 자르고 일부 조각을 2~maxRep번 반복한다.
+  // 시드 고정 난수라 같은 글은 매번 같은 곳에서 끊긴다(다시 들어도 똑같이 웃김).
+  function stutter(d, sr, opt) {
+    var grain = Math.max(64, Math.round(sr * opt.grain));
+    var fade = Math.round(sr * 0.004);                 // 조각 경계 딸깍 소리 방지
+    var seed = 1234567;
+    function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+    var parts = [], total = 0, i, k;
+    for (var pos = 0; pos < d.length; pos += grain) {
+      var piece = d.subarray(pos, Math.min(d.length, pos + grain));
+      var reps = (pos > 0 && rnd() < opt.prob) ? 2 + Math.floor(rnd() * (opt.maxRep - 1)) : 1;
+      for (k = 0; k < reps; k++) { parts.push(piece); total += piece.length; }
+    }
+    var out = new Float32Array(total), o = 0;
+    for (i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      for (k = 0; k < p.length; k++) {
+        var env = Math.min(1, k / fade, (p.length - 1 - k) / fade);
+        out[o + k] = p[k] * (env < 0 ? 0 : env);
+      }
+      o += p.length;
+    }
     return out;
   }
 
   /*
    * 원본 음성 + 프리셋 → 변조된 {sr, data}
    * 처리 순서: [전처리] 뒤집기/비트크러시 → [레이어별] WSOLA 길이 보정 + playbackRate로 피치 변경
-   *            → [Web Audio] 레이어 합산 → 이펙트 체인 → [후처리] 정규화/뒤집기/무전기 효과음
-   * layers: 같은 문장을 피치를 달리해 여러 겹 동시에 재생(분신술). 없으면 1겹.
-   * postReverse: 렌더링 결과를 다시 뒤집는다. reverse와 같이 쓰면 목소리는 정상이고
-   *              리버브 꼬리만 앞으로 와서 "말하기 전에 소리가 빨려 들어오는" 유령 효과가 된다.
+   *            → [Web Audio] 레이어 합산 → 이펙트 체인 → [후처리] 정규화/렉(반복)
+   * layers: 같은 문장을 피치를 달리해 여러 겹 동시에 재생할 때 사용. 없으면 1겹.
    */
   function renderVoice(raw, preset, tune) {
     var key = preset.id + '|' + tune.pitch + '|' + tune.speed;
@@ -772,8 +790,7 @@
       return renderOffline(octx).then(function (rb) {
         var out = new Float32Array(rb.getChannelData(0));
         normalize(out, 0.89);   // 디스토션/레이어 합산으로 바뀐 음량을 맞춤
-        if (preset.postReverse) reverseInPlace(out);
-        if (preset.radio) out = addRadioFx(out, rb.sampleRate);
+        if (preset.stutter) out = stutter(out, rb.sampleRate, preset.stutter);
         var res = { sr: rb.sampleRate, data: out };
         cachePut(audio.rendered, audio.renderedKeys, cacheKey, { raw: raw, out: res }, CONFIG.RENDER_CACHE);
         return res;
@@ -856,7 +873,7 @@
     var preset = getPreset(S.presetId);
     var semis = (preset.semis || 0) + S.tune.pitch;
     try {
-      var u = new window.SpeechSynthesisUtterance((preset.reverse && !preset.postReverse) ? p.text.split('').reverse().join('') : p.text);
+      var u = new window.SpeechSynthesisUtterance(preset.reverse ? p.text.split('').reverse().join('') : p.text);
       u.lang = 'ko-KR';
       u.pitch = clamp(1 + semis / 12, 0.1, 2);
       u.rate = clamp((preset.speed || 1) * S.tune.speed, 0.5, 2);
@@ -977,7 +994,7 @@
 
     add(R.root, [
       h('h1', { 'class': 'title', text: '마음의 소리함' }),
-      h('p', { 'class': 'lead', text: '글 쓰고 목소리 고른 뒤, 내 차례에 ▶ 재생 (저장 안 됨)' }),
+      h('p', { 'class': 'lead', text: '글 쓰고 목소리 고른 뒤 내 차례에 ▶ 재생' }),
       R.textarea,
       h('div', { 'class': 'row' }, [R.counter, R.clearBtn]),
       h('section', { 'class': 'sec' }, [
