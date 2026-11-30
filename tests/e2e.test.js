@@ -44,7 +44,7 @@ test('입력한 글과 목소리 설정은 새로고침해도 복원된다', asy
   assert.equal(await page.inputValue('#msg'), '임시 저장 테스트\n두 번째 줄');
   assert.equal(await page.textContent('#counter'), '16 / 300');
   assert.equal(await page.getAttribute('[data-preset="helium"]', 'aria-pressed'), 'true');
-  assert.equal(await page.textContent('#pitch + output'), '+2');
+  assert.equal(await page.textContent('#pitch-out'), '+2');
   // 지우기 → 저장본도 삭제
   await page.click('#clear');
   await page.waitForTimeout(800);
@@ -94,7 +94,7 @@ test('모든 프리셋 + 피치/속도 조절이 오류 없이 렌더링된다',
   }
   await page.fill('#pitch', '-4');
   await page.fill('#speed', '1.3');
-  assert.equal(await page.textContent('#speed + output'), '1.30x');
+  assert.equal(await page.textContent('#speed-out'), '1.30x');
   await page.click('#play');
   await page.waitForSelector('#dock[data-status="playing"]', { timeout: 15000 });
   assert.deepEqual(pageErrors, []);
@@ -166,6 +166,32 @@ test('레이아웃: 320px 폭에서 가로 스크롤 없음, 입력 16px 이상,
   assert.deepEqual(r.small, []);
   await page.screenshot({ path: path.join(SHOTS, 'home-320.png'), fullPage: true });
   await ctx.close();
+});
+
+test('한 화면: 주요 폰의 실제 보이는 높이에서 세로 스크롤 없이 전부 보인다', async () => {
+  // Safari/Chrome 주소창·툴바를 뺀 실제 뷰포트 크기
+  const screens = [
+    { name: 'iPhone SE Safari', width: 375, height: 553 },
+    { name: 'iPhone 13 Safari', width: 390, height: 664 },
+    { name: 'iPhone 13 홈화면 앱', width: 390, height: 844 },
+    { name: 'Galaxy S 계열 Chrome', width: 360, height: 680 }
+  ];
+  for (const sc of screens) {
+    const { ctx, page } = await newPage({ viewport: { width: sc.width, height: sc.height } });
+    await page.goto(server.baseUrl);
+    await page.fill('#msg', '한 화면 테스트');
+    const r = await page.evaluate(() => {
+      const de = document.documentElement;
+      const last = document.getElementById('speed').getBoundingClientRect();
+      const dock = document.getElementById('dock').getBoundingClientRect();
+      return { sh: de.scrollHeight, ih: window.innerHeight, sliderBottom: last.bottom, dockTop: dock.top };
+    });
+    assert.ok(r.sh <= r.ih, sc.name + ': 세로 스크롤 ' + r.sh + '>' + r.ih);
+    assert.ok(r.sliderBottom <= r.dockTop, sc.name + ': 슬라이더가 재생 바에 가려짐');
+    if (sc.width === 375) await page.screenshot({ path: path.join(SHOTS, 'one-screen-se.png') });
+    if (sc.height === 664) await page.screenshot({ path: path.join(SHOTS, 'one-screen-13.png') });
+    await ctx.close();
+  }
 });
 
 test('GAS 모드(/exec 직접 열기): google.script.run 경로로 재생, fetch 미사용', async () => {

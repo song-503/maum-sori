@@ -34,7 +34,8 @@
     --fs: 17px;                  /* 본문/입력 글자(16px 이상이어야 iOS 확대 안 됨) */
     --fs-s: 15px;
     --fs-xs: 13px;
-    --fs-title: 34px;
+    --fs-title: 26px;           /* 한 화면에 다 들어오도록 iOS 대제목(34px)보다 작게 */
+    --dock-h: 92px;              /* 하단 재생 바 높이(본문 하단 여백 계산용) */
     --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
     --sa-t: env(safe-area-inset-top, 0px);
     --sa-r: env(safe-area-inset-right, 0px);
@@ -52,26 +53,25 @@
   button, input, textarea { font: inherit; color: inherit; }
   .app {
     max-width: var(--maxw); margin: 0 auto;
-    padding: calc(var(--sa-t) + 12px) calc(var(--sa-r) + var(--gut)) calc(var(--sa-b) + 140px) calc(var(--sa-l) + var(--gut));
+    padding: calc(var(--sa-t) + 10px) calc(var(--sa-r) + var(--gut)) calc(var(--sa-b) + var(--dock-h) + 8px) calc(var(--sa-l) + var(--gut));
   }
 
-  .eyebrow { font-size: var(--fs-xs); color: var(--sub); letter-spacing: 0.02em; min-height: 20px; display: block; margin-top: 12px; }
-  .title { font-size: var(--fs-title); font-weight: 700; letter-spacing: -0.02em; margin: 2px 0 6px; line-height: 1.15; }
-  .lead { color: var(--sub); font-size: var(--fs-s); margin: 0 0 20px; }
+  .title { font-size: var(--fs-title); font-weight: 700; letter-spacing: -0.02em; margin: 0 0 2px; line-height: 1.2; }
+  .lead { color: var(--sub); font-size: var(--fs-xs); margin: 0 0 10px; }
 
-  .sec { margin-top: 28px; }
-  .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; min-height: 20px; }
+  .sec { margin-top: 10px; }
+  .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; min-height: 18px; }
   .sec-t { font-size: var(--fs-xs); color: var(--sub); letter-spacing: 0.04em; margin: 0; font-weight: 600; }
 
   .field {
-    display: block; width: 100%; min-height: 150px; resize: none;
+    display: block; width: 100%; height: 96px; resize: none;
     background: var(--elev); border: 0; border-radius: var(--r);
-    padding: 14px; font-size: var(--fs); line-height: 1.5; outline: none;
+    padding: 10px 12px; font-size: var(--fs); line-height: 1.4; outline: none;
     -webkit-appearance: none; appearance: none;
   }
   .field:focus { box-shadow: 0 0 0 2px var(--accent); }
   .field::placeholder { color: var(--faint); }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 0; }
   .meta { font-size: var(--fs-xs); color: var(--sub); margin: 0; }
   .danger { color: var(--danger); }
 
@@ -89,34 +89,38 @@
   .btn-sm { font-size: var(--fs-s); padding: 0 12px; }
 
   /* 목소리 프리셋 */
-  .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .preset {
-    min-height: 60px; border: 0; border-radius: var(--r); background: var(--elev);
-    padding: 8px 6px; text-align: center; cursor: pointer; display: flex; flex-direction: column;
+    min-height: var(--tap); border: 0; border-radius: 10px; background: var(--elev);
+    padding: 4px 2px; text-align: center; cursor: pointer; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 2px;
   }
-  .preset b { font-size: var(--fs-s); font-weight: 600; }
-  .preset span { font-size: 11px; color: var(--sub); line-height: 1.2; }
+  .preset b { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+  .preset span { display: none; font-size: 10px; color: var(--sub); line-height: 1.2; white-space: nowrap; }
+  @media (min-height: 600px) {
+    .preset { min-height: 52px; }
+    .preset span { display: block; }
+  }
   .preset[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
   .preset[aria-pressed="true"] span { color: rgba(0, 0, 0, 0.65); }
 
-  .ctl { display: flex; align-items: center; gap: 12px; min-height: var(--tap); }
-  .ctl label { font-size: var(--fs-s); color: var(--sub); width: 74px; flex: none; }
-  .ctl output { font-size: var(--fs-s); width: 52px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
-  input[type="range"] { flex: 1; min-width: 0; height: var(--tap); accent-color: var(--accent); margin: 0; }
+  .tunes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; }
+  .tune-h { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--sub); line-height: 16px; }
+  .tune-h output { color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type="range"] { display: block; width: 100%; min-width: 0; height: var(--tap); accent-color: var(--accent); margin: 0; }
 
   /* 하단 재생 바(노치/홈바 대응) — 엄지가 닿는 위치에 큰 재생 버튼 */
   .dock {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
     background: rgba(28, 28, 30, 0.94); border-top: 0.5px solid var(--line);
     -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
-    padding: 10px calc(var(--sa-r) + var(--gut)) calc(var(--sa-b) + 10px) calc(var(--sa-l) + var(--gut));
+    padding: 8px calc(var(--sa-r) + var(--gut)) calc(var(--sa-b) + 8px) calc(var(--sa-l) + var(--gut));
   }
   .dock-in { max-width: var(--maxw); margin: 0 auto; }
-  .dock-status { font-size: var(--fs-s); color: var(--sub); margin: 0 0 8px; min-height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .dock-status { font-size: var(--fs-xs); color: var(--sub); margin: 0 0 6px; min-height: 20px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .dock[data-status="error"] .dock-status { color: var(--danger); }
   .dock-btns { display: flex; gap: 8px; }
-  .dock-btns .btn { flex: 1; min-height: 52px; font-size: 18px; }
+  .dock-btns .btn { flex: 1; min-height: 50px; font-size: 18px; }
 
   .toast {
     position: fixed; left: 50%; top: calc(var(--sa-t) + 10px); z-index: 20;
@@ -125,6 +129,16 @@
     padding: 10px 16px; font-size: var(--fs-s); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
   }
   .center { text-align: center; padding-top: 30vh; color: var(--sub); }
+
+  /* 세로가 짧은 화면(iPhone SE/미니를 Safari로 볼 때 등)은 한 번 더 압축 */
+  @media (max-height: 600px) {
+    :root { --fs-title: 22px; }
+    .app { padding-top: calc(var(--sa-t) + 6px); }
+    .lead { margin-bottom: 6px; }
+    .field { height: 72px; padding: 8px 12px; }
+    .sec { margin-top: 6px; }
+    .tunes { margin-top: 4px; }
+  }
 </style>
 </head>
 <body>
@@ -863,7 +877,7 @@
     var i;
     clear(R.root);
     R.textarea = h('textarea', {
-      'class': 'field', id: 'msg', maxlength: CONFIG.MAX_TEXT, rows: 5,
+      'class': 'field', id: 'msg', maxlength: CONFIG.MAX_TEXT, rows: 3,
       placeholder: '예) 사실 그때 그 말, 정말 고마웠어요.', 'aria-label': '읽을 내용',
       oninput: function () {
         S.text = R.textarea.value;
@@ -894,12 +908,12 @@
     R.pitch = h('input', { type: 'range', id: 'pitch', min: -6, max: 6, step: 1, oninput: function () {
       S.tune.pitch = clamp(parseInt(R.pitch.value, 10) || 0, -6, 6); persistPrefs(); render();
     } });
-    R.pitchOut = h('output', { 'for': 'pitch' });
+    R.pitchOut = h('output', { 'for': 'pitch', id: 'pitch-out' });
     R.speed = h('input', { type: 'range', id: 'speed', min: 0.7, max: 1.4, step: 0.05, oninput: function () {
       var v = parseFloat(R.speed.value);
       S.tune.speed = isNaN(v) ? 1 : clamp(v, 0.7, 1.4); persistPrefs(); render();
     } });
-    R.speedOut = h('output', { 'for': 'speed' });
+    R.speedOut = h('output', { 'for': 'speed', id: 'speed-out' });
 
     // 하단 재생 바
     R.status = h('span', { id: 'status' });
@@ -918,16 +932,17 @@
     ]);
 
     add(R.root, [
-      h('span', { 'class': 'eyebrow', text: '내 차례에 눌러서 재생' }),
       h('h1', { 'class': 'title', text: '마음의 소리함' }),
-      h('p', { 'class': 'lead', text: '하고 싶은 말을 적고 목소리를 고른 다음, 자기 차례에 재생하세요. 쓴 글은 서버에 저장되지 않아요.' }),
+      h('p', { 'class': 'lead', text: '글 쓰고 목소리 고른 뒤, 내 차례에 ▶ 재생 (저장 안 됨)' }),
       R.textarea,
       h('div', { 'class': 'row' }, [R.counter, R.clearBtn]),
       h('section', { 'class': 'sec' }, [
         h('div', { 'class': 'sec-h' }, [h('h2', { 'class': 'sec-t', text: '목소리' })]),
         grid,
-        h('div', { 'class': 'ctl' }, [h('label', { 'for': 'pitch', text: '피치 조절' }), R.pitch, R.pitchOut]),
-        h('div', { 'class': 'ctl' }, [h('label', { 'for': 'speed', text: '속도 조절' }), R.speed, R.speedOut])
+        h('div', { 'class': 'tunes' }, [
+          h('div', null, [h('div', { 'class': 'tune-h' }, [h('label', { 'for': 'pitch', text: '피치' }), R.pitchOut]), R.pitch]),
+          h('div', null, [h('div', { 'class': 'tune-h' }, [h('label', { 'for': 'speed', text: '속도' }), R.speedOut]), R.speed])
+        ])
       ])
     ]);
     document.body.appendChild(R.dock);
