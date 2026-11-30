@@ -232,7 +232,8 @@
     NETWORK: '네트워크에 연결할 수 없어요.',
     BAD_RESPONSE: '서버 응답을 해석하지 못했어요.',
     PERMISSION: '서버 권한 오류예요. Apps Script 배포의 액세스를 "모든 사용자"로 설정했는지 확인하세요.',
-    NOT_CONFIGURED: '서버 설정이 끝나지 않았어요(API_URL 또는 SPREADSHEET_ID).',
+    NOT_CONFIGURED: '서버(Code.gs)의 SPREADSHEET_ID가 비어 있어요. 값을 넣은 뒤 "배포 관리 → 새 버전"으로 다시 배포하세요.',
+    API_URL_NOT_SET: '이 페이지의 API_URL이 비어 있어요. GitHub Pages 주소로 열었는지 확인하세요.',
     SHEET_ACCESS: '스프레드시트에 접근할 수 없어요. ID와 권한을 확인하세요.',
     SHEET_SCHEMA: '스프레드시트의 messages 탭 헤더가 달라요.',
     FORBIDDEN: '진행자 키가 맞지 않아요.',
@@ -395,7 +396,7 @@
       }
 
       // --- GitHub Pages(fetch) 경로 ---
-      if (!API_URL || API_URL.indexOf('PASTE_') !== -1) { finish(makeErr('NOT_CONFIGURED')); return; }
+      if (!API_URL || API_URL.indexOf('PASTE_') !== -1) { finish(makeErr('API_URL_NOT_SET')); return; }
       if (typeof fetch !== 'function') { finish(makeErr('NETWORK', 'fetch 미지원 브라우저')); return; }
 
       var ctrl = null;
